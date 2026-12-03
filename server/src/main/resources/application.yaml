@@ -1520,9 +1520,6 @@ wms-default-param:
     - fff3101a-0e28-4f51-931b-f995d214eb67
     - IMOS_11068
 
-api:
-  host: http://localhost:${server.port}
-
 springdoc:
   swagger-ui:
     disable-swagger-default-url: true

@@ -7,7 +7,6 @@ import au.org.aodn.stac.model.StacCollectionModel;
 import au.org.aodn.ogcapi.server.core.service.ElasticSearch;
 import org.mapstruct.Mapper;
 import org.geotools.api.filter.Filter;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -15,9 +14,6 @@ import java.util.List;
 @Service
 @Mapper(componentModel = "spring")
 public abstract class StacToCollections implements Converter<ElasticSearch.SearchResult<StacCollectionModel>, Collections> {
-
-    @Value("${api.host}")
-    protected String hostname;
 
     @Override
     public Collections convert(ElasticSearch.SearchResult<StacCollectionModel> model, Filter filter) {
@@ -38,6 +34,6 @@ public abstract class StacToCollections implements Converter<ElasticSearch.Searc
     }
 
     public Collection convertOne(StacCollectionModel model, Filter filter) {
-        return getCollection(model, filter, hostname);
+        return getCollection(model, filter);
     }
 }
