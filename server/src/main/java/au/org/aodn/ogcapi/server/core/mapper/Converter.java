@@ -16,8 +16,6 @@ import lombok.Setter;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.prep.PreparedGeometry;
 import org.geotools.api.filter.Filter;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 
 import java.math.BigDecimal;
@@ -32,7 +30,6 @@ import static au.org.aodn.ogcapi.server.core.util.GeometryUtils.createCentroid;
 @FunctionalInterface
 public interface Converter<F, T> {
 
-    Logger logger = LoggerFactory.getLogger(Converter.class);
     GeometryVisitor visitor = GeometryVisitor.builder()
             .build();
 
@@ -76,16 +73,6 @@ public interface Converter<F, T> {
         return intervals;
     }
 
-    default au.org.aodn.ogcapi.features.model.Link getSelfCollectionLink(String hostname, String id) {
-        au.org.aodn.ogcapi.features.model.Link self = new au.org.aodn.ogcapi.features.model.Link();
-
-        self.rel("self");
-        self.type(MediaType.APPLICATION_JSON_VALUE);
-        self.href(String.format("%s/collections/%s", hostname, id));
-
-        return self;
-    }
-
     default au.org.aodn.ogcapi.tile.model.Link getSelfTileLink(String hostname, String id) {
         au.org.aodn.ogcapi.tile.model.Link self = new au.org.aodn.ogcapi.tile.model.Link();
 
@@ -111,7 +98,7 @@ public interface Converter<F, T> {
      * @param m - Income object to be transformed
      * @return A mapped JSON which match the St
      */
-    default <D extends StacCollectionModel> Collection getCollection(D m, Filter filter, String host) {
+    default <D extends StacCollectionModel> Collection getCollection(D m, Filter filter) {
 
         ExtendedCollection collection = new ExtendedCollection();
         collection.setId(m.getUuid());
@@ -161,7 +148,7 @@ public interface Converter<F, T> {
             if (m.getAssets() != null) {
                 m.getAssets().values().forEach(i -> collection.getLinks().add(new Link()
                         .title(i.getTitle())
-                        .href(host + "/api/v1/ogc" + i.getHref())
+                        .href(i.getHref() == null ? "" : i.getHref())
                         .type(i.getType())
                         .rel(i.getRole().toString().toLowerCase())
                 ));
