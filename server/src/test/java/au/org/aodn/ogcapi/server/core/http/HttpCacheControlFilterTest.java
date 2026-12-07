@@ -20,8 +20,8 @@ public class HttpCacheControlFilterTest {
 
     private static final String PATH = "/api/v1/ogc/collections";
     private static final Map<String, String> EXPECTED = Map.of(
-            "properties", "id,temporal",
-            "filter", "temporal after 1970-01-01T00:00:00Z",
+            "properties", "id,temporal,dataset_group",
+            "filter", "temporal after 1830-01-01T00:00:00.000Z",
             "sortby", "id"
     );
 
@@ -37,8 +37,8 @@ public class HttpCacheControlFilterTest {
 
     private static MockHttpServletRequest matchingGet() {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", PATH);
-        request.setParameter("properties", "id,temporal");
-        request.setParameter("filter", "temporal after 1970-01-01T00:00:00Z");
+        request.setParameter("properties", "id,temporal,dataset_group");
+        request.setParameter("filter", "temporal after 1830-01-01T00:00:00.000Z");
         request.setParameter("sortby", "id");
         return request;
     }

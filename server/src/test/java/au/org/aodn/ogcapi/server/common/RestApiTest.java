@@ -849,12 +849,13 @@ public class RestApiTest extends BaseTestClass {
         );
 
         ResponseEntity<Collections> collections = testRestTemplate.exchange(
-                getBasePath() + "/collections?properties=id,temporal&filter=temporal after 1970-01-01T00:00:00Z&sortby=id",
+                getBasePath() + "/collections?properties=id,temporal,dataset_group&filter=temporal after 1830-01-01T00:00:00.000Z&sortby=id",
                 HttpMethod.GET,
                 null,
                 new ParameterizedTypeReference<>() {});
 
         assertNotNull(collections.getHeaders().getFirst("Cache-Control"));
+        assertEquals("public, max-age=86400", collections.getHeaders().getFirst("Cache-Control"));
     }
 
     @Test
