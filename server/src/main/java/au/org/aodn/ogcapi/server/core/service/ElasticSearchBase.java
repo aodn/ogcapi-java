@@ -384,8 +384,14 @@ public abstract class ElasticSearchBase {
             Iterable<Hit<ObjectNode>> response = pageableSearch(builderSupplier, ObjectNode.class, maxSize);
 
             SearchResult<StacCollectionModel> result = new SearchResult<>();
-            result.total = countRecordsHit(builderSupplier);
+            // Paginated calls still need a CountRequest for the full match total.
+            // Unbounded streams return every hit, so counting while iterating avoids
+            // an extra ES round-trip (important for the portal histogram snapshot).
+            if (maxSize != null) {
+                result.total = countRecordsHit(builderSupplier);
+            }
 
+            long consumed = 0;
             List<FieldValue> lastSortValue = null;
             for (Hit<ObjectNode> i : response) {
                 if (i != null) {
@@ -403,8 +409,12 @@ public abstract class ElasticSearchBase {
                         }
                     }
                     consumer.accept(model);
+                    consumed++;
                     lastSortValue = i.sort();
                 }
+            }
+            if (maxSize == null) {
+                result.total = consumed;
             }
             log.info("End search {} {}", ZonedDateTime.now(), Thread.currentThread().getName());
             if (lastSortValue != null && !lastSortValue.isEmpty()) {
