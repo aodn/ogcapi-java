@@ -569,6 +569,10 @@ public class DownloadWfsDataServiceTest {
 
     // ---------- filter check on download ----------
 
+    // The portal sends dates as UTC date-times
+    private static final String PORTAL_START = "2020-01-01T00:00:00Z";
+    private static final String PORTAL_END = "2020-01-31T23:59:59Z";
+
     private static final String TIME_MESSAGE =
             "The time filter can't be applied to this download because of a data issue.";
     private static final String SPATIAL_MESSAGE =
@@ -603,6 +607,57 @@ public class DownloadWfsDataServiceTest {
                 .when(wfsServer).getDownloadableFields(eq(uuid), any(WfsServer.WfsFeatureRequest.class));
     }
 
+    /**
+     * 1000 records, 4 bytes per record, so the estimate is 4000
+     */
+    private void mockEstimate(String uuid, String layerName, WfsFields fields) {
+        doReturn(new ResponseEntity<>("{\"totalFeatures\": 1000, \"features\": []}", HttpStatus.OK))
+                .when(restTemplate).exchange(
+                        argThat((String url) -> url != null && url.contains("maxFeatures=1")),
+                        eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
+        doReturn(new ResponseEntity<>(new byte[DownloadWfsDataService.SAMPLES_SIZE * 4], HttpStatus.OK))
+                .when(restTemplate).exchange(
+                        argThat((String url) -> url != null
+                                && url.contains("maxFeatures=" + DownloadWfsDataService.SAMPLES_SIZE)),
+                        eq(HttpMethod.GET), any(), eq(byte[].class));
+        mockLayer(uuid, layerName, fields);
+    }
+
+    /**
+     * The portal's date-times give the same whole-day CQL as date-only values.
+     */
+    @Test
+    public void testPrepareWfsRequestUrl_PortalDateTimes() {
+        mockLayer("test-uuid", "test:layer", createTestWFSFieldModel());
+
+        String result = downloadWfsDataService.prepareWfsRequestUrl(
+                "test-uuid", PORTAL_START, PORTAL_END, null, null, "test:layer", null, -1L, false);
+
+        assertEquals(
+                "https://test.com/geoserver/wfs?VERSION=1.0.0&typeName=test:layer&SERVICE=WFS&REQUEST=GetFeature&outputFormat=text/csv&cql_filter=((timestamp DURING 2020-01-01T00:00:00Z/2020-01-31T23:59:59Z))",
+                result
+        );
+    }
+
+    /**
+     * The estimate with the portal's date-times on a layer with a time field gives a size,
+     * not an invalid parameter error.
+     */
+    @Test
+    public void testEstimateDownloadSize_PortalDateTimes() {
+        mockEstimate("test-uuid", "test:layer", createTestWFSFieldModel());
+
+        BigInteger size = downloadWfsDataService.estimateDownloadSize(
+                "test-uuid", "test:layer", PORTAL_START, PORTAL_END, null, null, "text/csv");
+
+        assertEquals(BigInteger.valueOf(4000), size);
+        verify(restTemplate).exchange(
+                argThat((String url) -> url != null
+                        && url.contains("maxFeatures=1")
+                        && url.contains("timestamp DURING 2020-01-01T00:00:00Z/2020-01-31T23:59:59Z")),
+                eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
+    }
+
     @Test
     public void testPrepareWfsDownloadUrl_TimeFilterWithoutTimeField() {
         WfsFields fields = WfsFields.builder()
@@ -613,7 +668,7 @@ public class DownloadWfsDataServiceTest {
 
         WfsFilterNotSupportedException e = assertThrows(WfsFilterNotSupportedException.class,
                 () -> downloadWfsDataService.prepareWfsDownloadUrl(
-                        "test-uuid", "2024-01-01", "2024-12-31", "non-specified", null, "test:layer", "text/csv"));
+                        "test-uuid", PORTAL_START, PORTAL_END, "non-specified", null, "test:layer", "text/csv"));
 
         assertEquals(TIME_MESSAGE, e.getMessage());
     }
@@ -640,7 +695,7 @@ public class DownloadWfsDataServiceTest {
 
         WfsFilterNotSupportedException e = assertThrows(WfsFilterNotSupportedException.class,
                 () -> downloadWfsDataService.prepareWfsDownloadUrl(
-                        "test-uuid", "2024-01-01", "2024-12-31", multiPolygon, null, "test:layer", "text/csv"));
+                        "test-uuid", PORTAL_START, PORTAL_END, multiPolygon, null, "test:layer", "text/csv"));
 
         assertEquals(BOTH_MESSAGE, e.getMessage());
     }
@@ -654,9 +709,9 @@ public class DownloadWfsDataServiceTest {
         Object multiPolygon = createTestMultiPolygon();
 
         String downloadUrl = downloadWfsDataService.prepareWfsDownloadUrl(
-                "test-uuid", "2024-01-01", "2024-12-31", multiPolygon, null, "test:layer", "text/csv");
+                "test-uuid", PORTAL_START, PORTAL_END, multiPolygon, null, "test:layer", "text/csv");
         String requestUrl = downloadWfsDataService.prepareWfsRequestUrl(
-                "test-uuid", "2024-01-01", "2024-12-31", multiPolygon, null, "test:layer", "text/csv", -1L, false);
+                "test-uuid", PORTAL_START, PORTAL_END, multiPolygon, null, "test:layer", "text/csv", -1L, false);
 
         assertEquals(requestUrl, downloadUrl);
         assertTrue(downloadUrl.contains("DURING"), "Time filter expected in: " + downloadUrl);
@@ -675,7 +730,7 @@ public class DownloadWfsDataServiceTest {
         assertFalse(url.contains("cql_filter"), "No filter expected in: " + url);
 
         url = downloadWfsDataService.prepareWfsDownloadUrl(
-                "test-uuid", "2024-01-01", null, null, null, "test:layer", "text/csv");
+                "test-uuid", PORTAL_START, null, null, null, "test:layer", "text/csv");
         assertFalse(url.contains("cql_filter"), "No filter expected in: " + url);
     }
 
@@ -687,22 +742,10 @@ public class DownloadWfsDataServiceTest {
         String uuid = "test-uuid";
         String layer = "test:layer";
 
-        doReturn(new ResponseEntity<>("{\"totalFeatures\": 1000, \"features\": []}", HttpStatus.OK))
-                .when(restTemplate).exchange(
-                        argThat((String url) -> url != null && url.contains("maxFeatures=1")),
-                        eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
-        doReturn(new ResponseEntity<>(new byte[DownloadWfsDataService.SAMPLES_SIZE * 4], HttpStatus.OK))
-                .when(restTemplate).exchange(
-                        argThat((String url) -> url != null
-                                && url.contains("maxFeatures=" + DownloadWfsDataService.SAMPLES_SIZE)),
-                        eq(HttpMethod.GET), any(), eq(byte[].class));
-        doReturn(Optional.of("http://dummy.com/wfs"))
-                .when(wfsServer).getFeatureServerUrl(eq(uuid), anyString());
-        doReturn(createLayerWithoutFilterFields())
-                .when(wfsServer).getDownloadableFields(eq(uuid), any(WfsServer.WfsFeatureRequest.class));
+        mockEstimate(uuid, layer, createLayerWithoutFilterFields());
 
         BigInteger size = downloadWfsDataService.estimateDownloadSize(
-                uuid, layer, "2024-01-01", "2024-12-31", createTestMultiPolygon(), null, "text/csv");
+                uuid, layer, PORTAL_START, PORTAL_END, createTestMultiPolygon(), null, "text/csv");
 
         assertEquals(BigInteger.valueOf(4000), size);
     }

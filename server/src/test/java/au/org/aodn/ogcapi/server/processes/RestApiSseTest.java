@@ -412,8 +412,8 @@ public class RestApiSseTest {
         inputs.put(DatasetDownloadEnums.Parameter.UUID.getValue(), "test-uuid");
         inputs.put(DatasetDownloadEnums.Parameter.LAYER_NAME.getValue(), "test-layer");
         inputs.put(DatasetDownloadEnums.Parameter.OUTPUT_FORMAT.getValue(), "text/csv");
-        inputs.put(DatasetDownloadEnums.Parameter.START_DATE.getValue(), "2024-01-01");
-        inputs.put(DatasetDownloadEnums.Parameter.END_DATE.getValue(), "2024-12-31");
+        inputs.put(DatasetDownloadEnums.Parameter.START_DATE.getValue(), "2020-01-01T00:00:00Z");
+        inputs.put(DatasetDownloadEnums.Parameter.END_DATE.getValue(), "2020-01-31T23:59:59Z");
 
         MockHttpServletResponse response = postSse(ProcessIdEnum.DOWNLOAD_WFS_SSE.getValue(), inputs);
         String content = awaitContent(response, "event:error");
