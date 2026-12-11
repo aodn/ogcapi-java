@@ -165,6 +165,30 @@ public class DatetimeUtilsTest {
         assertTrue(exception.getMessage().contains("Date must be in MM-YYYY or YYYY-MM-DD format"));
     }
 
+    /**
+     * The portal sends UTC date-times. Only the UTC day is kept.
+     */
+    @Test
+    public void testValidateAndFormatDate_PortalDateTime() {
+        assertEquals("2020-01-01", DatetimeUtils.validateAndFormatDate("2020-01-01T00:00:00Z", true));
+        assertEquals("2020-01-31", DatetimeUtils.validateAndFormatDate("2020-01-31T23:59:59Z", false));
+        assertEquals("2020-01-31", DatetimeUtils.validateAndFormatDate("2020-01-31T23:59:59.999Z", false));
+    }
+
+    @Test
+    public void testValidateAndFormatDate_OffsetDateTimeUsesUtcDay() {
+        // 2020-01-01T05:00:00+10:00 is 2019-12-31T19:00:00Z
+        assertEquals("2019-12-31", DatetimeUtils.validateAndFormatDate("2020-01-01T05:00:00+10:00", true));
+    }
+
+    @Test
+    public void testValidateAndFormatDate_DateTimeWithoutOffset() {
+        // No offset, so the UTC day is not known
+        Exception exception = assertThrows(IllegalArgumentException.class,
+                () -> DatetimeUtils.validateAndFormatDate("2020-01-01T00:00:00", true));
+        assertTrue(exception.getMessage().contains("Date must be in MM-YYYY or YYYY-MM-DD format"));
+    }
+
     @Test
     public void testParseUtcDateTime_ValidUtcZulu() {
         java.time.OffsetDateTime result = DatetimeUtils.parseUtcDateTime("2026-06-16T00:00:00Z");

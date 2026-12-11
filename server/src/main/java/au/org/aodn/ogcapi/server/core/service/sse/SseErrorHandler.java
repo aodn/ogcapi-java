@@ -2,6 +2,7 @@ package au.org.aodn.ogcapi.server.core.service.sse;
 
 import au.org.aodn.ogcapi.server.core.exception.GeoserverFieldsNotFoundException;
 import au.org.aodn.ogcapi.server.core.exception.UnauthorizedServerException;
+import au.org.aodn.ogcapi.server.core.exception.WfsFilterNotSupportedException;
 import au.org.aodn.ogcapi.server.core.model.enumeration.SseEventName;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.client.HttpStatusCodeException;
@@ -27,6 +28,7 @@ public class SseErrorHandler {
         VALIDATION_ERROR,
         UNAUTHORIZED_SERVER_ERROR,
         DOWNLOADABLE_FIELDS_ERROR,
+        WFS_FILTER_NOT_SUPPORTED_ERROR,
         UNKNOWN_ERROR
     }
 
@@ -100,6 +102,19 @@ public class SseErrorHandler {
                     emitter.completeWithError(e);
                 }
 
+                case WFS_FILTER_NOT_SUPPORTED_ERROR -> {
+                    // WfsServer.checkFiltersSupported already logged the layer and the missing filters
+                    log.warn("WFS filter not supported for UUID {}: {}", uuid, e.getMessage());
+                    // The portal shows this message to the user and adds the support contact itself
+                    emitter.send(SseEmitter.event()
+                            .name(SseEventName.ERROR.getValue())
+                            .data(Map.of(
+                                    "message", e.getMessage(),
+                                    "timestamp", System.currentTimeMillis()
+                            )));
+                    emitter.completeWithError(e);
+                }
+
                 case UNKNOWN_ERROR -> {
                     log.error("Unknown error during SSE stream for UUID {}", uuid, e);
                     emitter.send(SseEmitter.event()
@@ -149,6 +164,11 @@ public class SseErrorHandler {
         // Downloadable fields not found error
         if (e instanceof GeoserverFieldsNotFoundException) {
             return ErrorType.DOWNLOADABLE_FIELDS_ERROR;
+        }
+
+        // The WFS layer can't apply a filter the user set
+        if (e instanceof WfsFilterNotSupportedException) {
+            return ErrorType.WFS_FILTER_NOT_SUPPORTED_ERROR;
         }
 
         // Default to Unknow error for unexpected errors

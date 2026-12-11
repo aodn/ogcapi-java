@@ -2,18 +2,21 @@ package au.org.aodn.ogcapi.server.core.service.sse;
 
 import au.org.aodn.ogcapi.server.core.exception.GeoserverFieldsNotFoundException;
 import au.org.aodn.ogcapi.server.core.exception.UnauthorizedServerException;
+import au.org.aodn.ogcapi.server.core.exception.WfsFilterNotSupportedException;
 import au.org.aodn.ogcapi.server.core.util.TestLogAppender;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.core.LogEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -111,6 +114,32 @@ public class SseErrorHandlerTest {
         assertNotNull(warns.get(0).getThrown(), "exception expected in log");
 
         verify(emitter, times(1)).send(any(SseEmitter.SseEventBuilder.class));
+        verify(emitter, times(1)).completeWithError(any());
+    }
+
+    /**
+     * A WFS layer that can't apply a filter must send the exception message to the client as
+     * it is, since the portal shows it to the user. It is a data issue, so WARN, not ERROR.
+     */
+    @Test
+    void verifyWfsFilterNotSupportedSendsMessageAtWarnLevel() throws IOException {
+        SseEmitter emitter = mock(SseEmitter.class);
+        WfsFilterNotSupportedException e = new WfsFilterNotSupportedException(true, true);
+
+        SseErrorHandler.handleError(e, "uuid-123", emitter, null);
+
+        assertTrue(logAppender.eventsAtLevel(Level.ERROR).isEmpty());
+        List<LogEvent> warns = logAppender.eventsAtLevel(Level.WARN);
+        assertEquals(1, warns.size());
+        assertTrue(warns.get(0).getMessage().getFormattedMessage().contains("uuid-123"));
+
+        ArgumentCaptor<SseEmitter.SseEventBuilder> event = ArgumentCaptor.forClass(SseEmitter.SseEventBuilder.class);
+        verify(emitter, times(1)).send(event.capture());
+        String sent = event.getValue().build().stream()
+                .map(part -> String.valueOf(part.getData()))
+                .collect(Collectors.joining());
+        assertTrue(sent.contains("event:error"), "Expected an error event in: " + sent);
+        assertTrue(sent.contains(e.getMessage()), "Expected the message for the user in: " + sent);
         verify(emitter, times(1)).completeWithError(any());
     }
 
