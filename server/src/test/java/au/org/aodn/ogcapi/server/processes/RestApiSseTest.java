@@ -1,6 +1,7 @@
 package au.org.aodn.ogcapi.server.processes;
 
 import au.org.aodn.ogcapi.server.core.exception.SseClientGoneException;
+import au.org.aodn.ogcapi.server.core.exception.WfsFilterNotSupportedException;
 import au.org.aodn.ogcapi.server.core.service.sse.SseErrorHandler;
 import au.org.aodn.ogcapi.server.core.model.enumeration.DatasetDownloadEnums;
 import au.org.aodn.ogcapi.server.core.model.enumeration.ProcessIdEnum;
@@ -374,7 +375,7 @@ public class RestApiSseTest {
 
     @Test
     public void testDownloadWfsRoutesToStreaming() throws Exception {
-        when(downloadWfsDataService.prepareWfsRequestUrl(any(), any(), any(), any(), any(), any(), any(), anyLong(), anyBoolean()))
+        when(downloadWfsDataService.prepareWfsDownloadUrl(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn("http://geoserver/wfs?request=GetFeature");
         // Complete the stream when the (mocked) streaming call is reached, ending the SSE.
         doAnswer(invocation -> {
@@ -395,6 +396,32 @@ public class RestApiSseTest {
                 eq("http://geoserver/wfs?request=GetFeature"), eq("test-uuid"), eq("test-layer"),
                 eq("text/csv"), any(SseEmitter.class), any());
         verify(downloadWfsDataService, never()).estimateDownloadSize(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    /**
+     * When the layer can't apply a filter the user set, the stream sends connection-established,
+     * then an error with the message for the user, and never calls GeoServer.
+     */
+    @Test
+    public void testDownloadWfsFilterNotSupportedEmitsErrorMessage() throws Exception {
+        WfsFilterNotSupportedException notSupported = new WfsFilterNotSupportedException(true, false);
+        when(downloadWfsDataService.prepareWfsDownloadUrl(any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(notSupported);
+
+        Map<String, Object> inputs = new HashMap<>();
+        inputs.put(DatasetDownloadEnums.Parameter.UUID.getValue(), "test-uuid");
+        inputs.put(DatasetDownloadEnums.Parameter.LAYER_NAME.getValue(), "test-layer");
+        inputs.put(DatasetDownloadEnums.Parameter.OUTPUT_FORMAT.getValue(), "text/csv");
+        inputs.put(DatasetDownloadEnums.Parameter.START_DATE.getValue(), "2024-01-01");
+        inputs.put(DatasetDownloadEnums.Parameter.END_DATE.getValue(), "2024-12-31");
+
+        MockHttpServletResponse response = postSse(ProcessIdEnum.DOWNLOAD_WFS_SSE.getValue(), inputs);
+        String content = awaitContent(response, "event:error");
+
+        assertEventOrder(content, "connection-established", "error");
+        assertTrue(content.contains(notSupported.getMessage()), "Error should carry the message for the user in: " + content);
+        assertFalse(content.contains("event:download-started"), "No download should start in: " + content);
+        verify(downloadWfsDataService, never()).streamWfsDataWithSse(any(), any(), any(), any(), any(), any());
     }
 
     // ---------- dispatch ----------
