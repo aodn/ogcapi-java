@@ -70,7 +70,7 @@ jobs:
 
       - name: Trigger Deploy Workflow
         uses: actions/github-script@v8
-        env: 
+        env:
           APP_NAME: ${{ inputs.app_name }}
           ENVIRONMENT: ${{ inputs.environment }}
           DIGEST: ${{ inputs.digest }}
@@ -90,7 +90,7 @@ jobs:
                 environment: '${{ inputs.environment }}'
               }
             })
-            
+
             if (!data.workflow_run_id) {
               throw new Error('Appdeploy dispatch did not return a workflow run ID');
             }
@@ -173,4 +173,3 @@ jobs:
 
           echo "::error::Timed out waiting for ECS service $ECS_SERVICE to stabilise on the new image"
           exit 1
-
