@@ -14,6 +14,7 @@ import au.org.aodn.ogcapi.server.core.service.geoserver.wfs.WfsServer;
 import au.org.aodn.ogcapi.server.core.util.RestTemplateUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -33,6 +34,8 @@ import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -45,6 +48,9 @@ import static au.org.aodn.ogcapi.server.core.util.GeoserverUtils.*;
 public class WmsServer {
     // Max chars of a geoserver response body we put in the log
     protected static final int LOG_BODY_LIMIT = 2000;
+    // The inside of the html body tag, ignore case and allow new lines
+    protected static final Pattern HTML_BODY = Pattern.compile("<body(?:\\s[^>]*)?>(.*?)</body>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    protected static final Pattern HTML_COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
 
     protected final XmlMapper xmlMapper;
 
@@ -475,16 +481,26 @@ public class WmsServer {
             if (response.getStatusCode().is2xxSuccessful()) {
                 // Now try to unify the return
                 if (MediaType.TEXT_HTML.isCompatibleWith(response.getHeaders().getContentType())) {
-                    // This is a simple trick to check if the html is in fact empty body, if empty
-                    // try another url
-                    if (body != null && (body.contains("class=\"feature\"") || body.contains("class=\"featureInfo\""))) {
-                        // Some source strangely encode the html tags
-                        log.debug("GetFeatureInfo html has feature marker, return it to caller");
+                    // Some source strangely encode the html tags
+                    String html = HtmlUtils.htmlUnescape(body == null ? "" : body);
+                    if (!hasBodyContent(html)) {
+                        // Empty body means no feature at this point, try another url
+                        log.debug("GetFeatureInfo html body is empty, skip url {}", url);
+                    } else if (html.contains("class=\"feature\"") || html.contains("class=\"featureInfo\"")) {
+                        // Default geoserver template, it only prints these classes when it finds a feature
+                        log.debug("GetFeatureInfo html has default feature marker, return it to caller");
                         return FeatureInfoResponse.builder()
-                                .html(HtmlUtils.htmlUnescape(body))
+                                .html(html)
                                 .build();
+                    } else if (hasJsonFeature(url)) {
+                        // Custom template, the html alone cannot tell if a feature is found, so we ask json
+                        log.debug("GetFeatureInfo custom html confirmed by json, return it to caller");
+                        return FeatureInfoResponse.builder()
+                                .html(html)
+                                .build();
+                    } else {
+                        log.debug("GetFeatureInfo custom html but json has no feature, skip url {}", url);
                     }
-                    log.debug("GetFeatureInfo html has no feature marker, skip url {}", url);
                 } else if (isXml(response.getHeaders().getContentType())) {
                     FeatureInfoResponse r = xmlMapper.readValue(body, FeatureInfoResponse.class);
                     flattenFeatures(r);
@@ -504,6 +520,51 @@ public class WmsServer {
 
         log.warn("GetFeatureInfo no usable response for uuid {} layer {}, caller gets empty body", collectionId, request.getLayerName());
         return null;
+    }
+
+    /**
+     * Check if the html has something inside the body tag. Geoserver answers an empty body when there is
+     * no feature at the point. If there is no body tag, check the whole html.
+     *
+     * @param html - The html answer, can be null
+     * @return - True if the body has anything other than space or html comment
+     */
+    protected static boolean hasBodyContent(String html) {
+        if (html == null) {
+            return false;
+        }
+        Matcher matcher = HTML_BODY.matcher(html);
+        String content = matcher.find() ? matcher.group(1) : html;
+        return !HTML_COMMENT.matcher(content).replaceAll("").isBlank();
+    }
+
+    /**
+     * Ask the same GetFeatureInfo again in json to see if there is a feature at the point. We need it when
+     * the html comes from a custom template, because some custom template prints a title even with no feature.
+     *
+     * @param htmlUrl - The GetFeatureInfo url that answered html
+     * @return - True if the json answer has at least one feature, false on any error
+     */
+    protected boolean hasJsonFeature(String htmlUrl) {
+        // We only need to know if there is one feature, so ask for one
+        String jsonUrl = UriComponentsBuilder.fromUriString(htmlUrl)
+                .replaceQueryParam("INFO_FORMAT", MediaType.APPLICATION_JSON_VALUE)
+                .replaceQueryParam("FEATURE_COUNT", 1)
+                .build()
+                .toUriString();
+
+        log.debug("GetFeatureInfo check feature with json {}", jsonUrl);
+        try {
+            ResponseEntity<String> response = restTemplateUtils.handleRedirect(jsonUrl, restTemplate.exchange(jsonUrl, HttpMethod.GET, pretendUserEntity, String.class), String.class, pretendUserEntity);
+            if (response != null && response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                JsonNode features = objectMapper.readTree(response.getBody()).path("features");
+                return features.isArray() && !features.isEmpty();
+            }
+            log.debug("GetFeatureInfo json check got no usable answer from {}", jsonUrl);
+        } catch (RestClientException | JsonProcessingException | URISyntaxException e) {
+            log.warn("GetFeatureInfo json check failed for {}, {}", jsonUrl, e.getMessage());
+        }
+        return false;
     }
 
     /**

@@ -28,6 +28,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponents;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -861,5 +862,195 @@ public class WmsServerTest {
 
         byte[] result = assertDoesNotThrow(() -> wmsServer.getLegend(id, request));
         assertArrayEquals(png, result);
+    }
+
+    // Head of the geoserver default html answer, same for hit and no hit
+    private static final String FEATURE_INFO_HEAD = """
+            <html>
+              <head>
+                <title>GeoServer GetFeatureInfo output</title>
+              </head>
+              <style type="text/css">
+                table.featureInfo th { font-weight:bold; }
+              </style>
+            """;
+
+    // Custom template from AIMS (GBR Genomics), it does not use the featureInfo class
+    private static final String CUSTOM_HIT_HTML = FEATURE_INFO_HEAD + """
+              <body>
+                <style>
+                  table.SeawaterIlluminaReads { border: 1px solid #000000; }
+                </style>
+                <h3>Seawater Illumina Reads</h3>
+                <table class="SeawaterIlluminaReads">
+                  <tr><th>Reef Name</th><th>Sample Date</th></tr>
+                  <tr><td>MCSWEENEY REEF</td><td>23/11/2019</td></tr>
+                </table>
+              </body>
+            </html>""";
+
+    // A custom template that prints a title even with no feature
+    private static final String CUSTOM_TITLE_ONLY_HTML = FEATURE_INFO_HEAD + """
+              <body>
+                <h3>Seawater Illumina Reads</h3>
+                <table class="SeawaterIlluminaReads">
+                  <tr><th>Reef Name</th><th>Sample Date</th></tr>
+                </table>
+              </body>
+            </html>""";
+
+    // What AIMS answers for a click with no feature
+    private static final String EMPTY_BODY_HTML = FEATURE_INFO_HEAD + """
+              <body>
+
+              </body>
+            </html>""";
+
+    private static final String DEFAULT_HIT_HTML = FEATURE_INFO_HEAD + """
+              <body>
+                <table class="featureInfo">
+                  <caption class="featureInfo">argo_profile_map</caption>
+                  <tr><th>platform_number</th></tr>
+                  <tr><td>5905023</td></tr>
+                </table>
+              </body>
+            </html>""";
+
+    private static final String JSON_ONE_FEATURE = """
+            {"type":"FeatureCollection","features":[{"type":"Feature","id":"reads.1","geometry":null,"properties":{"reef_name":"MCSWEENEY REEF"}}],"totalFeatures":"unknown","numberReturned":1}""";
+
+    private static final String JSON_NO_FEATURE = """
+            {"type":"FeatureCollection","features":[],"totalFeatures":"unknown","numberReturned":0}""";
+
+    private FeatureRequest stubFeatureInfoRequest(String uuid) {
+        FeatureRequest request = FeatureRequest.builder()
+                .layerName("aims:GBR-Genomics-Database_Seawater-Illumina-Reads")
+                .x(BigDecimal.valueOf(128))
+                .y(BigDecimal.valueOf(128))
+                .width(BigDecimal.valueOf(256))
+                .height(BigDecimal.valueOf(256))
+                .bbox(List.of(BigDecimal.valueOf(-10), BigDecimal.valueOf(-20), BigDecimal.valueOf(10), BigDecimal.valueOf(20)))
+                .build();
+        stubWmsLink(uuid, request, "http://geoserver-123.aodn.org.au/geoserver/wms");
+        return request;
+    }
+
+    private void stubHtmlAnswer(String html) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.TEXT_HTML);
+        when(restTemplate.exchange(contains("INFO_FORMAT=text/html"), eq(HttpMethod.GET), eq(entity), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(html, headers, HttpStatus.OK));
+    }
+
+    private void stubJsonAnswer(String json) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        // Use doReturn so we can stub again after a thenThrow
+        Mockito.doReturn(new ResponseEntity<>(json, headers, HttpStatus.OK))
+                .when(restTemplate).exchange(contains("INFO_FORMAT=application/json"), eq(HttpMethod.GET), eq(entity), eq(String.class));
+    }
+
+    private void verifyJsonCalled(int times) {
+        Mockito.verify(restTemplate, Mockito.times(times))
+                .exchange(contains("INFO_FORMAT=application/json"), eq(HttpMethod.GET), eq(entity), eq(String.class));
+    }
+
+    @Test
+    public void verifyHasBodyContent() {
+        assertTrue(WmsServer.hasBodyContent(CUSTOM_HIT_HTML));
+        assertTrue(WmsServer.hasBodyContent(DEFAULT_HIT_HTML));
+        assertTrue(WmsServer.hasBodyContent("<BODY class=\"x\"><p>data</p></BODY>"));
+        // No body tag, check the whole text
+        assertTrue(WmsServer.hasBodyContent("<p>data</p>"));
+
+        assertFalse(WmsServer.hasBodyContent(EMPTY_BODY_HTML));
+        assertFalse(WmsServer.hasBodyContent("<html><body> <!-- nothing here --> </body></html>"));
+        assertFalse(WmsServer.hasBodyContent(""));
+        assertFalse(WmsServer.hasBodyContent(null));
+    }
+
+    /**
+     * Custom template html is returned when json says there is a feature.
+     */
+    @Test
+    public void getMapFeatures_customHtmlWithJsonFeature_returnsHtml() throws Exception {
+        String uuid = "uuid1";
+        FeatureRequest request = stubFeatureInfoRequest(uuid);
+        stubHtmlAnswer(CUSTOM_HIT_HTML);
+        stubJsonAnswer(JSON_ONE_FEATURE);
+
+        FeatureInfoResponse response = wmsServer.getMapFeatures(uuid, request);
+
+        assertNotNull(response);
+        assertTrue(response.getHtml().contains("MCSWEENEY REEF"));
+        // The json check asks for one feature only, at the same point
+        Mockito.verify(restTemplate).exchange(
+                argThat((String url) -> url.contains("INFO_FORMAT=application/json")
+                        && url.contains("FEATURE_COUNT=1")
+                        && url.contains("X=128")
+                        && url.contains("BBOX=-10,-20,10,20")),
+                eq(HttpMethod.GET), eq(entity), eq(String.class));
+    }
+
+    /**
+     * Custom template prints a title with no feature, json says no feature, so no popup.
+     */
+    @Test
+    public void getMapFeatures_customHtmlWithoutJsonFeature_returnsNull() throws Exception {
+        String uuid = "uuid1";
+        FeatureRequest request = stubFeatureInfoRequest(uuid);
+        stubHtmlAnswer(CUSTOM_TITLE_ONLY_HTML);
+        stubJsonAnswer(JSON_NO_FEATURE);
+
+        assertNull(wmsServer.getMapFeatures(uuid, request));
+        verifyJsonCalled(1);
+    }
+
+    /**
+     * If we cannot confirm with json, we do not show the custom html.
+     */
+    @Test
+    public void getMapFeatures_customHtmlJsonCheckFails_returnsNull() throws Exception {
+        String uuid = "uuid1";
+        FeatureRequest request = stubFeatureInfoRequest(uuid);
+        stubHtmlAnswer(CUSTOM_HIT_HTML);
+
+        // Server error
+        when(restTemplate.exchange(contains("INFO_FORMAT=application/json"), eq(HttpMethod.GET), eq(entity), eq(String.class)))
+                .thenThrow(new RestClientException("server error"));
+        assertNull(wmsServer.getMapFeatures(uuid, request));
+
+        // Server does not support json and answers an xml exception
+        stubJsonAnswer("<ServiceExceptionReport><ServiceException>no json</ServiceException></ServiceExceptionReport>");
+        assertNull(wmsServer.getMapFeatures(uuid, request));
+    }
+
+    /**
+     * Empty body means no feature, no need to ask json.
+     */
+    @Test
+    public void getMapFeatures_emptyBody_returnsNullWithoutJsonCheck() throws Exception {
+        String uuid = "uuid1";
+        FeatureRequest request = stubFeatureInfoRequest(uuid);
+        stubHtmlAnswer(EMPTY_BODY_HTML);
+
+        assertNull(wmsServer.getMapFeatures(uuid, request));
+        verifyJsonCalled(0);
+    }
+
+    /**
+     * Default geoserver template works as before, no need to ask json.
+     */
+    @Test
+    public void getMapFeatures_defaultTemplate_returnsHtmlWithoutJsonCheck() throws Exception {
+        String uuid = "uuid1";
+        FeatureRequest request = stubFeatureInfoRequest(uuid);
+        stubHtmlAnswer(DEFAULT_HIT_HTML);
+
+        FeatureInfoResponse response = wmsServer.getMapFeatures(uuid, request);
+
+        assertNotNull(response);
+        assertTrue(response.getHtml().contains("5905023"));
+        verifyJsonCalled(0);
     }
 }
