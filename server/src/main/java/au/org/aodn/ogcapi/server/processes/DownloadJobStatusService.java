@@ -207,7 +207,7 @@ public class DownloadJobStatusService {
     /**
      * True when the init job does all the work and starts no child job:
      * 1. All keys are zarr
-     * 2. The key is the original NetCDF files list
+     * 2. The original_netcdfs key produces either a CSV of links or a ZIP of NetCDF files
      */
     private boolean isInitOnly(Map<String, String> parameters) {
         String keys = parameters.get(DatasetDownloadEnums.Parameter.KEY.getValue());
