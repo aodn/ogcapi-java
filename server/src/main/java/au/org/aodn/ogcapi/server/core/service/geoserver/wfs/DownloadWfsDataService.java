@@ -52,6 +52,24 @@ public class DownloadWfsDataService {
     }
 
     /**
+     * Build the WFS download URL. It first checks the layer can apply every filter the user set,
+     * else throws WfsFilterNotSupportedException.
+     */
+    public String prepareWfsDownloadUrl(
+            String uuid,
+            String startDate,
+            String endDate,
+            Object multiPolygon,
+            List<String> fields,
+            String layerName,
+            String outputFormat) {
+
+        return buildWfsRequestUrl(
+                uuid, startDate, endDate, multiPolygon, fields, layerName, outputFormat, -1L, false, true
+        );
+    }
+
+    /**
      * Does collection lookup, WFS validation, field retrieval, and URL building
      */
     public String prepareWfsRequestUrl(
@@ -65,6 +83,22 @@ public class DownloadWfsDataService {
             long maxRecordCount,
             boolean estimateSizeOnly) {
 
+        return buildWfsRequestUrl(
+                uuid, startDate, endDate, multiPolygon, fields, layerName, outputFormat, maxRecordCount, estimateSizeOnly, false
+        );
+    }
+
+    private String buildWfsRequestUrl(
+            String uuid,
+            String startDate,
+            String endDate,
+            Object multiPolygon,
+            List<String> fields,
+            String layerName,
+            String outputFormat,
+            long maxRecordCount,
+            boolean estimateSizeOnly,
+            boolean checkFilters) {
 
         // Get WFS server URL and field model for the given UUID and layer name
         Optional<String> featureServerUrl = wfsServer.getFeatureServerUrl(uuid, layerName);
@@ -79,6 +113,10 @@ public class DownloadWfsDataService {
                     .datetime(DatetimeUtils.formatOGCDateTime(startDate, endDate))
                     .multiPolygon(multiPolygon)
                     .build();
+
+            if (checkFilters) {
+                wfsServer.checkFiltersSupported(uuid, featureRequest);
+            }
 
             // Build final WFS request URL
             String wfsRequestUrl = wfsServer.createWfsRequestUrl(

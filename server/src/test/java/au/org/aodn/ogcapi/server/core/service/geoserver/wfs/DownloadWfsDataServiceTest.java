@@ -1,5 +1,6 @@
 package au.org.aodn.ogcapi.server.core.service.geoserver.wfs;
 
+import au.org.aodn.ogcapi.server.core.exception.WfsFilterNotSupportedException;
 import au.org.aodn.ogcapi.server.core.model.ogc.wfs.WfsField;
 import au.org.aodn.ogcapi.server.core.model.ogc.wfs.WfsFields;
 import au.org.aodn.ogcapi.server.core.service.Search;
@@ -564,5 +565,188 @@ public class DownloadWfsDataServiceTest {
                         && !url.contains("DURING")
                         && !url.contains("INTERSECTS")),
                 eq(HttpMethod.GET), any(), eq(byte[].class));
+    }
+
+    // ---------- filter check on download ----------
+
+    // The portal sends dates as UTC date-times
+    private static final String PORTAL_START = "2020-01-01T00:00:00Z";
+    private static final String PORTAL_END = "2020-01-31T23:59:59Z";
+
+    private static final String TIME_MESSAGE =
+            "The time filter can't be applied to this download because of a data issue.";
+    private static final String SPATIAL_MESSAGE =
+            "The spatial filter can't be applied to this download because of a data issue.";
+    private static final String BOTH_MESSAGE =
+            "The time and spatial filters can't be applied to this download because of a data issue.";
+
+    /**
+     * A layer with no time or geometry field, like aims:temperature_data
+     */
+    private WfsFields createLayerWithoutFilterFields() {
+        return WfsFields.builder()
+                .typename("testLayer")
+                .fields(List.of(
+                        WfsField.builder().name("data_id").label("data_id").type("long").build(),
+                        WfsField.builder().name("raw_value").label("raw_value").type("double").build()
+                ))
+                .build();
+    }
+
+    private Object createTestMultiPolygon() throws JsonProcessingException {
+        return new ObjectMapper().readValue(
+                "{ \"type\": \"MultiPolygon\", \"coordinates\": [[[[0,0],[1,0],[1,1],[0,1],[0,0]]]] }",
+                HashMap.class
+        );
+    }
+
+    private void mockLayer(String uuid, String layerName, WfsFields fields) {
+        doReturn(Optional.of("https://test.com/geoserver/wfs"))
+                .when(wfsServer).getFeatureServerUrl(eq(uuid), eq(layerName));
+        doReturn(fields)
+                .when(wfsServer).getDownloadableFields(eq(uuid), any(WfsServer.WfsFeatureRequest.class));
+    }
+
+    /**
+     * 1000 records, 4 bytes per record, so the estimate is 4000
+     */
+    private void mockEstimate(String uuid, String layerName, WfsFields fields) {
+        doReturn(new ResponseEntity<>("{\"totalFeatures\": 1000, \"features\": []}", HttpStatus.OK))
+                .when(restTemplate).exchange(
+                        argThat((String url) -> url != null && url.contains("maxFeatures=1")),
+                        eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
+        doReturn(new ResponseEntity<>(new byte[DownloadWfsDataService.SAMPLES_SIZE * 4], HttpStatus.OK))
+                .when(restTemplate).exchange(
+                        argThat((String url) -> url != null
+                                && url.contains("maxFeatures=" + DownloadWfsDataService.SAMPLES_SIZE)),
+                        eq(HttpMethod.GET), any(), eq(byte[].class));
+        mockLayer(uuid, layerName, fields);
+    }
+
+    /**
+     * The portal's date-times give the same whole-day CQL as date-only values.
+     */
+    @Test
+    public void testPrepareWfsRequestUrl_PortalDateTimes() {
+        mockLayer("test-uuid", "test:layer", createTestWFSFieldModel());
+
+        String result = downloadWfsDataService.prepareWfsRequestUrl(
+                "test-uuid", PORTAL_START, PORTAL_END, null, null, "test:layer", null, -1L, false);
+
+        assertEquals(
+                "https://test.com/geoserver/wfs?VERSION=1.0.0&typeName=test:layer&SERVICE=WFS&REQUEST=GetFeature&outputFormat=text/csv&cql_filter=((timestamp DURING 2020-01-01T00:00:00Z/2020-01-31T23:59:59Z))",
+                result
+        );
+    }
+
+    /**
+     * The estimate with the portal's date-times on a layer with a time field gives a size,
+     * not an invalid parameter error.
+     */
+    @Test
+    public void testEstimateDownloadSize_PortalDateTimes() {
+        mockEstimate("test-uuid", "test:layer", createTestWFSFieldModel());
+
+        BigInteger size = downloadWfsDataService.estimateDownloadSize(
+                "test-uuid", "test:layer", PORTAL_START, PORTAL_END, null, null, "text/csv");
+
+        assertEquals(BigInteger.valueOf(4000), size);
+        verify(restTemplate).exchange(
+                argThat((String url) -> url != null
+                        && url.contains("maxFeatures=1")
+                        && url.contains("timestamp DURING 2020-01-01T00:00:00Z/2020-01-31T23:59:59Z")),
+                eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
+    }
+
+    @Test
+    public void testPrepareWfsDownloadUrl_TimeFilterWithoutTimeField() {
+        WfsFields fields = WfsFields.builder()
+                .typename("testLayer")
+                .fields(List.of(WfsField.builder().name("geom").label("geom").type("GeometryPropertyType").build()))
+                .build();
+        mockLayer("test-uuid", "test:layer", fields);
+
+        WfsFilterNotSupportedException e = assertThrows(WfsFilterNotSupportedException.class,
+                () -> downloadWfsDataService.prepareWfsDownloadUrl(
+                        "test-uuid", PORTAL_START, PORTAL_END, "non-specified", null, "test:layer", "text/csv"));
+
+        assertEquals(TIME_MESSAGE, e.getMessage());
+    }
+
+    @Test
+    public void testPrepareWfsDownloadUrl_SpatialFilterWithoutGeometryField() throws JsonProcessingException {
+        WfsFields fields = WfsFields.builder()
+                .typename("testLayer")
+                .fields(List.of(WfsField.builder().name("timestamp").label("timestamp").type("dateTime").build()))
+                .build();
+        mockLayer("test-uuid", "test:layer", fields);
+
+        WfsFilterNotSupportedException e = assertThrows(WfsFilterNotSupportedException.class,
+                () -> downloadWfsDataService.prepareWfsDownloadUrl(
+                        "test-uuid", "non-specified", "non-specified", createTestMultiPolygon(), null, "test:layer", "text/csv"));
+
+        assertEquals(SPATIAL_MESSAGE, e.getMessage());
+    }
+
+    @Test
+    public void testPrepareWfsDownloadUrl_BothFiltersWithoutFields() throws JsonProcessingException {
+        mockLayer("test-uuid", "test:layer", createLayerWithoutFilterFields());
+        Object multiPolygon = createTestMultiPolygon();
+
+        WfsFilterNotSupportedException e = assertThrows(WfsFilterNotSupportedException.class,
+                () -> downloadWfsDataService.prepareWfsDownloadUrl(
+                        "test-uuid", PORTAL_START, PORTAL_END, multiPolygon, null, "test:layer", "text/csv"));
+
+        assertEquals(BOTH_MESSAGE, e.getMessage());
+    }
+
+    /**
+     * When the layer has the fields, the download URL is the same as before.
+     */
+    @Test
+    public void testPrepareWfsDownloadUrl_LayerHasFields() throws JsonProcessingException {
+        mockLayer("test-uuid", "test:layer", createTestWFSFieldModel());
+        Object multiPolygon = createTestMultiPolygon();
+
+        String downloadUrl = downloadWfsDataService.prepareWfsDownloadUrl(
+                "test-uuid", PORTAL_START, PORTAL_END, multiPolygon, null, "test:layer", "text/csv");
+        String requestUrl = downloadWfsDataService.prepareWfsRequestUrl(
+                "test-uuid", PORTAL_START, PORTAL_END, multiPolygon, null, "test:layer", "text/csv", -1L, false);
+
+        assertEquals(requestUrl, downloadUrl);
+        assertTrue(downloadUrl.contains("DURING"), "Time filter expected in: " + downloadUrl);
+        assertTrue(downloadUrl.contains("INTERSECTS"), "Spatial filter expected in: " + downloadUrl);
+    }
+
+    /**
+     * No filter set, or only one date set, so nothing is checked and the download runs.
+     */
+    @Test
+    public void testPrepareWfsDownloadUrl_NoFilterSetSkipsCheck() {
+        mockLayer("test-uuid", "test:layer", createLayerWithoutFilterFields());
+
+        String url = downloadWfsDataService.prepareWfsDownloadUrl(
+                "test-uuid", "non-specified", "non-specified", "non-specified", null, "test:layer", "text/csv");
+        assertFalse(url.contains("cql_filter"), "No filter expected in: " + url);
+
+        url = downloadWfsDataService.prepareWfsDownloadUrl(
+                "test-uuid", PORTAL_START, null, null, null, "test:layer", "text/csv");
+        assertFalse(url.contains("cql_filter"), "No filter expected in: " + url);
+    }
+
+    /**
+     * The estimate does not run the check, so a filter the layer can't apply still gives a size.
+     */
+    @Test
+    public void testEstimateDownloadSize_MismatchedFilterStillReturnsSize() throws JsonProcessingException {
+        String uuid = "test-uuid";
+        String layer = "test:layer";
+
+        mockEstimate(uuid, layer, createLayerWithoutFilterFields());
+
+        BigInteger size = downloadWfsDataService.estimateDownloadSize(
+                uuid, layer, PORTAL_START, PORTAL_END, createTestMultiPolygon(), null, "text/csv");
+
+        assertEquals(BigInteger.valueOf(4000), size);
     }
 }
