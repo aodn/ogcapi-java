@@ -205,9 +205,10 @@ public class RestServices {
                     "timestamp", System.currentTimeMillis()
             ));
 
-            // STEP 3: Do preparation work: Collection lookup from Elasticsearch, WFS validation, Field retrieval, URL building
-            String wfsRequestUrl = downloadWfsDataService.prepareWfsRequestUrl(
-                    uuid, startDate, endDate, multiPolygon, fields, layerName, outputFormat, -1L, false
+            // STEP 3: Do preparation work: Collection lookup from Elasticsearch, WFS validation, Field retrieval, URL building.
+            // Stops with an error when the layer can't apply a filter the user set, so no request goes to GeoServer.
+            String wfsRequestUrl = downloadWfsDataService.prepareWfsDownloadUrl(
+                    uuid, startDate, endDate, multiPolygon, fields, layerName, outputFormat
             );
 
             // STEP 4: Make the WFS call: Streaming the response directly to client via SSE
