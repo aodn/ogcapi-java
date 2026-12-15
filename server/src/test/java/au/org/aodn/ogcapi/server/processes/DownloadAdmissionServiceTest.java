@@ -322,16 +322,67 @@ class DownloadAdmissionServiceTest {
         verify(restServices, never()).estimateDownloadBytes(any());
     }
 
-    @Test
-    void anOriginalNetcdfsDownloadSkipsTheEstimateAndIsTaggedSmall() throws Exception {
-        DownloadRequest request = new DownloadRequest("collection-id", "original_netcdfs",
+    private DownloadRequest originalNetcdfs(String format, Long estimatedSizeBytes) {
+        return new DownloadRequest("collection-id", "original_netcdfs",
                 "2023-01-01", "2023-01-31", "non-specified", RECIPIENT, "Test Collection",
-                "https://portal.example.test/details/collection-id", "Cite as", null, "csv");
+                "https://portal.example.test/details/collection-id", "Cite as", null, format, estimatedSizeBytes);
+    }
 
-        assertNotNull(service.submit(request));
+    @Test
+    void theNetcdfCsvFileListSkipsTheEstimateAndIsTaggedSmall() throws Exception {
+        assertNotNull(service.submit(originalNetcdfs("csv", null)));
 
         verify(restServices, never()).estimateDownloadBytes(any());
         assertEquals("small", submittedShare());
+    }
+
+    @Test
+    void originalNetcdfFilesUseTheSuppliedSizeForTheShare() throws Exception {
+        service.submit(originalNetcdfs("netcdf", DataSize.ofMegabytes(50).toBytes()));
+
+        verify(restServices, never()).estimateDownloadBytes(any());
+        assertEquals("large", submittedShare());
+    }
+
+    @Test
+    void originalNetcdfFilesWithoutASuppliedSizeUseTheDasEstimate() throws Exception {
+        DownloadRequest request = originalNetcdfs("netcdf", null);
+        when(restServices.estimateDownloadBytes(request)).thenReturn(DataSize.ofMegabytes(10).toBytes());
+
+        service.submit(request);
+
+        verify(restServices).estimateDownloadBytes(request);
+        assertEquals("small", submittedShare());
+    }
+
+    @Test
+    void originalNetcdfFilesAtTheLimitAreRejectedWithoutCallingDas() throws Exception {
+        DownloadRequest request = originalNetcdfs("netcdf", MAX_BYTES);
+
+        assertThrows(DownloadSizeExceededException.class, () -> service.submit(request));
+
+        verify(restServices, never()).estimateDownloadBytes(any());
+        verify(restServices, never()).submitDownloadJob(anyString(), any(), any());
+    }
+
+    @Test
+    void originalNetcdfFilesAboveTheLimitAreRejectedUsingTheDasEstimate() throws Exception {
+        DownloadRequest request = originalNetcdfs("netcdf", null);
+        when(restServices.estimateDownloadBytes(request)).thenReturn(MAX_BYTES + 1);
+
+        assertThrows(DownloadSizeExceededException.class, () -> service.submit(request));
+
+        verify(restServices, never()).submitDownloadJob(anyString(), any(), any());
+    }
+
+    @Test
+    void originalNetcdfFilesWithAFailedEstimateAreTaggedLarge() throws Exception {
+        DownloadRequest request = originalNetcdfs("netcdf", null);
+        when(restServices.estimateDownloadBytes(request)).thenThrow(new RuntimeException("DAS is down"));
+
+        service.submit(request);
+
+        assertEquals("large", submittedShare());
     }
 
     @Test
