@@ -84,6 +84,7 @@ public class RestExtApiTest extends BaseTestClass {
         range.put("start", "2024-01-01");
         range.put("end", "2024-01-01");
         availability.set("full_date_range", range);
+        availability.set("original_date_range", range);
         products.set(productId, availability);
         manifest.set("products", products);
         return new DasTilerService.DasJsonResult(manifest, "public, max-age=31536000, immutable");
