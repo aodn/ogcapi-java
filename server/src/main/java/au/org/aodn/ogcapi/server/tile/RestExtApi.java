@@ -168,6 +168,8 @@ public class RestExtApi {
                     ? availability.path("available_dates") : mapper.createArrayNode());
             entry.set("full_date_range", availability != null && !availability.isMissingNode()
                     ? availability.path("full_date_range") : mapper.createObjectNode());
+            entry.set("original_date_range", availability != null && !availability.isMissingNode()
+                    ? availability.path("original_date_range") : mapper.createObjectNode());
 
             // The tile routes take dataset and variable separately, so split the product id on its
             // first ':'. That split is the only place the id is treated as anything but opaque. The
