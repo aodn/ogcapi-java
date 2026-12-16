@@ -120,7 +120,7 @@ public class DatetimeUtils {
             return value == null ? "" : value;
         }
         try {
-            LocalDate day = OffsetDateTime.parse(value.trim()).withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
+            LocalDate day = toUtcDay(value);
             OffsetDateTime bound = endOfDay
                     ? day.atTime(23, 59, 59).atOffset(ZoneOffset.UTC)
                     : day.atStartOfDay().atOffset(ZoneOffset.UTC);
@@ -128,6 +128,14 @@ public class DatetimeUtils {
         } catch (DateTimeParseException e) {
             return value;
         }
+    }
+
+    /**
+     * The UTC day of an ISO-8601 date-time, for example 2020-01-31T23:59:59Z gives 2020-01-31.
+     * Throws DateTimeParseException when the value is not a date-time with an offset.
+     */
+    private static LocalDate toUtcDay(String dateTime) {
+        return OffsetDateTime.parse(dateTime.trim()).withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
     }
 
     public static String formatOGCDateTime(String startDate, String endDate) {
@@ -142,9 +150,10 @@ public class DatetimeUtils {
     }
     /**
      * Validate and format date for WFS CQL filter
-     * Handles MM-YYYY to YYYY-MM-DD conversion for temporal queries
+     * Handles MM-YYYY to YYYY-MM-DD conversion for temporal queries.
+     * An ISO-8601 date-time, as the portal sends, becomes its UTC day.
      *
-     * @param dateInput   Input date string (supports MM-YYYY or YYYY-MM-DD formats)
+     * @param dateInput   Input date string (supports MM-YYYY, YYYY-MM-DD or ISO-8601 date-time)
      * @param isStartDate true for start date (first day of month), false for end date (last day of month)
      * @return Formatted date string in YYYY-MM-DD format, or null if date is not specified
      * @throws IllegalArgumentException if date format is invalid
@@ -177,7 +186,14 @@ public class DatetimeUtils {
                 throw new IllegalArgumentException("Invalid date format: " + dateInput);
             }
         } else {
-            throw new IllegalArgumentException("Date must be in MM-YYYY or YYYY-MM-DD format: " + dateInput);
+            // The portal sends a UTC date-time, for example 2020-01-31T23:59:59Z. Return only the
+            // day, buildCqlFilter adds T00:00:00Z or T23:59:59Z itself.
+            try {
+                return ISO_DATE_FORMAT.format(toUtcDay(dateInput));
+            } catch (DateTimeParseException e) {
+                throw new IllegalArgumentException(
+                        "Date must be in MM-YYYY or YYYY-MM-DD format, or an ISO-8601 date-time: " + dateInput);
+            }
         }
     }
 

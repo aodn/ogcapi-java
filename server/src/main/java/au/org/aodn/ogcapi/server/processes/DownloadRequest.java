@@ -39,8 +39,8 @@ public record DownloadRequest(
                 suggestedCitation, usageConstraints, outputFormat, null);
     }
 
-    // True for the original NetCDF files list download
-    public boolean isOriginalNetcdfs() {
-        return DatasetDownloadEnums.ORIGINAL_NETCDFS_KEY.equals(key);
+    public boolean isOriginalNetcdfsFileList() {
+        return DatasetDownloadEnums.ORIGINAL_NETCDFS_KEY.equals(key)
+                && "csv".equalsIgnoreCase(outputFormat);
     }
 }

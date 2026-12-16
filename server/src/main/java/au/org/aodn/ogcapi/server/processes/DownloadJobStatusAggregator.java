@@ -13,7 +13,7 @@ import java.util.stream.Stream;
 public class DownloadJobStatusAggregator {
 
     public enum WorkflowMode {
-        // The init job does all the work and starts no child job, e.g. zarr keys or the original NetCDF files list
+        // The init job does all the work and starts no child job, e.g. zarr keys or either original NetCDF output format
         INIT_ONLY,
         CHILD_DISCOVERY_REQUIRED
     }

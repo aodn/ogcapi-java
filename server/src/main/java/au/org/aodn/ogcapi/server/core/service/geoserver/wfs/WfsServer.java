@@ -2,6 +2,7 @@ package au.org.aodn.ogcapi.server.core.service.geoserver.wfs;
 
 import au.org.aodn.ogcapi.server.core.exception.GeoserverFieldsNotFoundException;
 import au.org.aodn.ogcapi.server.core.exception.GeoserverLayersNotFoundException;
+import au.org.aodn.ogcapi.server.core.exception.WfsFilterNotSupportedException;
 import au.org.aodn.stac.model.StacCollectionModel;
 import au.org.aodn.stac.model.LinkModel;
 import au.org.aodn.ogcapi.server.core.model.ogc.FeatureRequest;
@@ -107,12 +108,10 @@ public class WfsServer implements Server {
         List<WfsField> fields = wfsFieldModel.getFields();
 
         // Possible to have multiple days, better to consider all
-        List<WfsField> temporalField = fields.stream()
-                .filter(field -> "dateTime".equals(field.getType()) || "date".equals(field.getType()))
-                .toList();
+        List<WfsField> temporalField = findTemporalFields(fields);
 
         // Add temporal filter only if both dates are specified
-        if (!temporalField.isEmpty() && startDate != null && !startDate.isEmpty() && endDate != null && !endDate.isEmpty()) {
+        if (!temporalField.isEmpty() && isTimeFilterSet(startDate, endDate)) {
             List<String> cqls = new ArrayList<>();
             temporalField.forEach(temp ->
                     cqls.add(String.format("(%s DURING %sT00:00:00Z/%sT23:59:59Z)", temp.getName(), startDate, endDate))
@@ -121,9 +120,7 @@ public class WfsServer implements Server {
         }
 
         // Find geometry field
-        Optional<WfsField> geometryField = fields.stream()
-                .filter(field -> "geometrypropertytype".equalsIgnoreCase(field.getType()))
-                .findFirst();
+        Optional<WfsField> geometryField = findGeometryField(fields);
 
         // Add spatial filter
         if (geometryField.isPresent() && featureRequest.getMultiPolygon() != null) {
@@ -145,6 +142,70 @@ public class WfsServer implements Server {
         }
 
         return cqlFilter.toString();
+    }
+
+    /**
+     * Check the layer has a field for each filter the user set, else throw
+     * WfsFilterNotSupportedException. buildCqlFilter drops a filter with no field, and the
+     * user would get the whole layer. Only the download runs this, not the estimate.
+     */
+    public void checkFiltersSupported(String uuid, WfsFeatureRequest featureRequest) {
+        final String startDate = DatetimeUtils.validateAndFormatDate(featureRequest.getStartDateTime(), true);
+        final String endDate = DatetimeUtils.validateAndFormatDate(featureRequest.getEndDateTime(), false);
+
+        boolean timeSet = isTimeFilterSet(startDate, endDate);
+        boolean spatialSet = GeometryUtils.convertToWkt(featureRequest.getMultiPolygon()) != null;
+
+        // No filter set, so nothing can be dropped
+        if (!timeSet && !spatialSet) {
+            return;
+        }
+
+        WfsFields wfsFieldModel = self.getDownloadableFields(uuid, featureRequest);
+        List<WfsField> fields = wfsFieldModel == null || wfsFieldModel.getFields() == null
+                ? List.of()
+                : wfsFieldModel.getFields();
+
+        boolean timeMissing = timeSet && findTemporalFields(fields).isEmpty();
+        boolean spatialMissing = spatialSet && findGeometryField(fields).isEmpty();
+
+        if (timeMissing || spatialMissing) {
+            List<String> missingFilters = new ArrayList<>();
+            if (timeMissing) {
+                missingFilters.add("time");
+            }
+            if (spatialMissing) {
+                missingFilters.add("spatial");
+            }
+            log.warn("WFS layer {} has no field for filters {}, download stopped for UUID {}",
+                    featureRequest.getLayerName(), missingFilters, uuid);
+            throw new WfsFilterNotSupportedException(timeMissing, spatialMissing);
+        }
+    }
+
+    /**
+     * Fields the time filter can use. A layer can have more than one.
+     */
+    protected static List<WfsField> findTemporalFields(List<WfsField> fields) {
+        return fields.stream()
+                .filter(field -> "dateTime".equals(field.getType()) || "date".equals(field.getType()))
+                .toList();
+    }
+
+    /**
+     * The field the spatial filter uses.
+     */
+    protected static Optional<WfsField> findGeometryField(List<WfsField> fields) {
+        return fields.stream()
+                .filter(field -> "geometrypropertytype".equalsIgnoreCase(field.getType()))
+                .findFirst();
+    }
+
+    /**
+     * The time filter is set only when both dates are set.
+     */
+    protected static boolean isTimeFilterSet(String startDate, String endDate) {
+        return startDate != null && !startDate.isEmpty() && endDate != null && !endDate.isEmpty();
     }
 
     /**
